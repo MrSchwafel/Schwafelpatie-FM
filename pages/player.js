@@ -1,9 +1,13 @@
 const { albumKeys, allSongs, newestSong } =
   JSON.parse(document.getElementById('catalog').textContent);
 
+const FALLBACK_COVER = 'assets/cover-fallback.svg';
+const LEGACY_COVER = 'default-cover.jpg';
+
 const params = new URLSearchParams(window.location.search);
 const obs = document.documentElement.dataset.player === 'obs' ? {
   banner: document.getElementById('obsBanner'),
+  cover: document.getElementById('obsCover'),
   title: document.getElementById('obsTitle'),
   album: document.getElementById('obsAlbum'),
   status: document.getElementById('obsStatus'),
@@ -23,6 +27,7 @@ const libraryEmpty = document.getElementById('libraryEmpty');
 const player = document.getElementById('player');
 const mediaSession = navigator.mediaSession;
 const cover = document.getElementById('cover');
+const coverGlow = document.getElementById('coverGlow');
 const metaTitle = document.getElementById('meta-title');
 const metaAlbum = document.getElementById('meta-album');
 const trackCount = document.getElementById('trackCount');
@@ -84,6 +89,100 @@ let hasPlayed = false;
 const previousSongs = [];
 const upcomingSongs = [];
 let shareTimer;
+let fallbackArtworkPng;
+
+function resolveCover(song) {
+  const raw = typeof song?.cover === 'string' ? song.cover.trim() : '';
+  if (!raw) return FALLBACK_COVER;
+  const clean = raw.split('?')[0].toLowerCase();
+  if (clean === LEGACY_COVER || clean.endsWith(`/${LEGACY_COVER}`)) return FALLBACK_COVER;
+  return raw;
+}
+
+function setImageWithFallback(img, src) {
+  if (!img) return;
+  const target = src || FALLBACK_COVER;
+  img.onerror = () => {
+    img.onerror = null;
+    if (img.dataset.fallbackApplied !== '1') {
+      img.dataset.fallbackApplied = '1';
+      img.src = FALLBACK_COVER;
+    }
+  };
+  img.dataset.fallbackApplied = target === FALLBACK_COVER ? '1' : '0';
+  img.src = target;
+}
+
+function getFallbackArtworkPng() {
+  if (fallbackArtworkPng !== undefined) return fallbackArtworkPng;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return (fallbackArtworkPng = '');
+    ctx.fillStyle = '#0B0E14';
+    ctx.fillRect(0, 0, 512, 512);
+    const glow = ctx.createRadialGradient(180, 120, 20, 256, 256, 360);
+    glow.addColorStop(0, 'rgba(34, 230, 195, 0.22)');
+    glow.addColorStop(0.5, 'rgba(245, 166, 35, 0.14)');
+    glow.addColorStop(1, 'rgba(11, 14, 20, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.fillStyle = '#121722';
+    ctx.strokeStyle = '#252E42';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(64, 64, 384, 384, 64);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#1A2130';
+    ctx.beginPath();
+    ctx.roundRect(92, 92, 328, 328, 48);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#F5A623';
+    ctx.beginPath();
+    ctx.roundRect(136, 152, 248, 180, 74);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(190, 324);
+    ctx.lineTo(154, 368);
+    ctx.lineTo(246, 324);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#0B0E14';
+    ctx.lineWidth = 16;
+    ctx.lineCap = 'round';
+    const bars = [[188, 228, 256], [224, 210, 274], [260, 188, 296], [296, 210, 274], [332, 228, 256]];
+    for (const [x, y1, y2] of bars) {
+      ctx.beginPath();
+      ctx.moveTo(x, y1);
+      ctx.lineTo(x, y2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#22E6C3';
+    ctx.beginPath();
+    ctx.arc(384, 128, 14, 0, Math.PI * 2);
+    ctx.fill();
+    fallbackArtworkPng = canvas.toDataURL('image/png');
+  } catch {
+    fallbackArtworkPng = '';
+  }
+  return fallbackArtworkPng;
+}
+
+function buildMediaSessionArtwork(coverSrc) {
+  const isFallback = coverSrc === FALLBACK_COVER || coverSrc.endsWith('.svg');
+  if (isFallback) {
+    const png = getFallbackArtworkPng();
+    if (png) return [{ src: png, sizes: '512x512', type: 'image/png' }];
+  }
+  return [{
+    src: new URL(coverSrc, document.baseURI).href,
+    type: coverSrc.endsWith('.png') ? 'image/png' : coverSrc.endsWith('.webp') ? 'image/webp' : 'image/jpeg',
+  }];
+}
 
 function loadAlbums() {
   try {
@@ -130,7 +229,7 @@ function renderSongList() {
     const row = songRowTemplate.content.cloneNode(true);
     const button = row.querySelector('button');
     button.dataset.song = song.key;
-    button.querySelector('img').src = song.cover;
+    setImageWithFallback(button.querySelector('img'), resolveCover(song));
     button.querySelector('strong').textContent = song.title;
     button.querySelector('.song-row-copy span').textContent = song.album;
     rows.append(row);
@@ -165,11 +264,14 @@ function selectSong(song, autoplay = true, remember = true) {
   player.loop = repeat && songsByKey.has(song.key);
   updateLibrarySelection();
   updatePreviousButton();
+  const resolvedCover = resolveCover(song);
   player.src = song.file;
-  cover.src = song.cover;
+  setImageWithFallback(cover, resolvedCover);
+  setImageWithFallback(coverGlow, resolvedCover);
   metaTitle.textContent = song.title;
   metaAlbum.textContent = song.album;
   if (obs) {
+    setImageWithFallback(obs.cover, resolvedCover);
     obs.title.textContent = song.title;
     obs.album.textContent = song.album;
   }
@@ -180,13 +282,10 @@ function selectSong(song, autoplay = true, remember = true) {
   if (mediaSession && 'MediaMetadata' in window) {
     try {
       mediaSession.metadata = new MediaMetadata({
-        title: song.title,
+        title: song.title || 'Schwafelpatie FM',
         artist: 'Schwafelpatie FM',
-        album: song.album,
-        artwork: [{
-          src: new URL(song.cover, document.baseURI).href,
-          type: song.cover.endsWith('.png') ? 'image/png' : 'image/jpeg',
-        }],
+        album: song.album || 'Schwafelpatie FM',
+        artwork: buildMediaSessionArtwork(resolvedCover),
       });
     } catch {
       // Optional media metadata must never prevent playback.
@@ -257,6 +356,17 @@ function updateTime() {
   progress.style.setProperty('--filled', `${100 * position}%`);
   if (obs) obs.progress.style.setProperty('--obs-position', position);
   progress.setAttribute('aria-valuetext', `${elapsed.textContent} von ${duration.textContent}`);
+  if (mediaSession && typeof mediaSession.setPositionState === 'function' && hasDuration) {
+    try {
+      mediaSession.setPositionState({
+        duration: player.duration,
+        playbackRate: player.playbackRate || 1,
+        position: Math.min(player.duration, Math.max(0, player.currentTime || 0)),
+      });
+    } catch {
+      // Ignore transient position state errors while media loads.
+    }
+  }
 }
 
 function updatePlaybackState() {
@@ -394,6 +504,11 @@ if (mediaSession) {
     seekforward: ({ seekOffset = 10 }) => {
       if (Number.isFinite(player.duration)) {
         player.currentTime = Math.min(player.duration, player.currentTime + seekOffset);
+      }
+    },
+    seekto: ({ seekTime }) => {
+      if (Number.isFinite(seekTime) && Number.isFinite(player.duration)) {
+        player.currentTime = Math.min(player.duration, Math.max(0, seekTime));
       }
     },
     stop: () => player.pause(),

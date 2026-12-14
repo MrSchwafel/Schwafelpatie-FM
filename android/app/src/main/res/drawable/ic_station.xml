@@ -1,10 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp" android:height="48dp"
-    android:viewportWidth="128" android:viewportHeight="128">
-    <path android:fillColor="#211B16" android:strokeColor="#6D5030" android:strokeWidth="2"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="128"
+    android:viewportHeight="128">
+    <path
+        android:fillColor="@color/brand_surface"
+        android:strokeColor="@color/brand_border"
+        android:strokeWidth="2.5"
         android:pathData="M32,3H96A29,29 0,0 1,125 32V96A29,29 0,0 1,96 125H32A29,29 0,0 1,3 96V32A29,29 0,0 1,32 3Z" />
-    <path android:fillColor="#FFC46C"
-        android:pathData="M49,28h32a26,26 0,0 1,26 26v10a26,26 0,0 1,-26 26H60l-19,12 2,-13a26,26 0,0 1,-20 -25V54a26,26 0,0 1,26 -26Z" />
-    <path android:strokeColor="#211B16" android:strokeWidth="5" android:strokeLineCap="round"
+    <path
+        android:fillColor="@color/brand_raised"
+        android:strokeColor="@color/brand_border"
+        android:strokeWidth="1.5"
+        android:pathData="M34,11H94A23,23 0,0 1,117 34V94A23,23 0,0 1,94 117H34A23,23 0,0 1,11 94V34A23,23 0,0 1,34 11Z" />
+    <path
+        android:fillColor="@color/brand_accent"
+        android:pathData="M49,29h32a26,26 0,0 1,26 26v9a26,26 0,0 1,-26 26H60l-19,12 2,-13a26,26 0,0 1,-20 -25v-9a26,26 0,0 1,26 -26Z" />
+    <path
+        android:strokeColor="@color/brand_bg"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
         android:pathData="M41,55v9m12,-15v21m12,-29v37m12,-29v21m12,-15v9" />
+    <path
+        android:fillColor="@color/brand_signal"
+        android:pathData="M101,21A6,6 0,1 1,95 27A6,6 0,0 1,101 21Z" />
 </vector>

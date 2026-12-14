@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="192dp"
+    android:height="192dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <!-- Obsidian canvas -->
+    <path
+        android:fillColor="@color/brand_bg"
+        android:pathData="M0,0H256V256H0Z" />
+    <!-- Subtle studio halo -->
+    <path
+        android:fillColor="#111827"
+        android:pathData="M128,16A112,112 0,1 1,16 128A112,112 0,0 1,128 16Z" />
+    <!-- Surface card -->
+    <path
+        android:fillColor="@color/brand_surface"
+        android:strokeColor="@color/brand_border"
+        android:strokeWidth="3"
+        android:pathData="M64,34H192A30,30 0,0 1,222 64V192A30,30 0,0 1,192 222H64A30,30 0,0 1,34 192V64A30,30 0,0 1,64 34Z" />
+    <!-- Elevated inner rim -->
+    <path
+        android:fillColor="@color/brand_raised"
+        android:strokeColor="@color/brand_border"
+        android:strokeWidth="2"
+        android:pathData="M74,48H182A26,26 0,0 1,208 74V182A26,26 0,0 1,182 208H74A26,26 0,0 1,48 182V74A26,26 0,0 1,74 48Z" />
+    <!-- Acoustic Amber speech-bubble emblem -->
+    <path
+        android:fillColor="@color/brand_accent"
+        android:pathData="M106,76H154A38,38 0,0 1,192 114V128A38,38 0,0 1,154 166H122L94,184L97,165A38,38 0,0 1,68 128V114A38,38 0,0 1,106 76Z" />
+    <!-- Equalizer bars -->
+    <path
+        android:strokeColor="@color/brand_bg"
+        android:strokeWidth="8"
+        android:strokeLineCap="round"
+        android:pathData="M94,114V128M112,105V137M130,94V148M148,105V137M166,114V128" />
+    <!-- Electric Signal Cyan live dot -->
+    <path
+        android:fillColor="@color/brand_signal"
+        android:pathData="M192,58A7,7 0,1 1,185 65A7,7 0,0 1,192 58Z" />
+</vector>

@@ -111,7 +111,7 @@ $albums = [];
 $newestSong = null;
 $coverBytes = 0;
 $assets = array_fill_keys(array_keys($files), true);
-$assets['default-cover.jpg'] = true;
+$assets['assets/cover-fallback.svg'] = true;
 $assets['assets/logo.svg'] = true;
 $assets['pages/player.js'] = true;
 $assets['pages/player.css'] = true;
@@ -146,7 +146,7 @@ foreach ($keys as $key => $path) {
             $coverBytes += strlen($image);
         }
     } else {
-        $cover = 'default-cover.jpg';
+        $cover = 'assets/cover-fallback.svg';
         foreach (["$albumPath/cover.jpg", "$albumPath/cover.png", "songs/$album/cover.jpg"] as $albumCover) {
             if (is_file("$root/$albumCover")) {
                 $cover = $albumCover;

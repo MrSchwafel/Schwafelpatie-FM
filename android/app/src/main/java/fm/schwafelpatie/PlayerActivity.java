@@ -3,7 +3,12 @@ package fm.schwafelpatie;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.app.SearchManager;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -21,6 +26,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.text.SpannableString;
 import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
@@ -44,11 +50,14 @@ import android.widget.SearchView;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DataSourceBitmapLoader;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
 
@@ -71,13 +80,17 @@ import java.util.concurrent.Executors;
 
 @UnstableApi
 public final class PlayerActivity extends Activity {
-    private static final int ACCENT = Color.rgb(255, 196, 108);
-    private static final int INK = Color.rgb(248, 242, 232);
-    private static final int MUTED = Color.rgb(191, 178, 161);
-    private static final int BACKGROUND = 0xff141210;
-    private static final int SURFACE = 0xff201d19;
-    private static final int RAISED = 0xff2b2620;
-    private static final int BORDER = 0xff443b31;
+    private static final int ACCENT = 0xffF5A623;
+    private static final int ACCENT_DIM = 0xffB87314;
+    private static final int SIGNAL = 0xff22E6C3;
+    private static final int INK = 0xffF3F6FC;
+    private static final int MUTED = 0xff94A3B8;
+    private static final int DISABLED = 0xff526079;
+    private static final int BACKGROUND = 0xff0B0E14;
+    private static final int SURFACE = 0xff121722;
+    private static final int RAISED = 0xff1A2130;
+    private static final int BORDER = 0xff252E42;
+    private static final int RIPPLE = 0x33F5A623;
     private static final int SEEK_STEPS = 1000;
     private static final String SEBI_HYMN = "sebi-ist-schuld-die-hymne-des-gescheiterten-fortschritts";
 
@@ -96,17 +109,21 @@ public final class PlayerActivity extends Activity {
     private boolean scrubbing;
     private ListenableFuture<MediaController> connection;
     private MediaController player;
-    private TextView status, track, album, elapsed, durationLabel, catalogStatus, resultCount;
+    private TextView status, track, album, elapsed, durationLabel, catalogStatus, homeCatalogStatus, resultCount;
+    private TextView miniTrack, miniAlbum;
     private GradientDrawable statusDot;
-    private ImageView cover;
+    private ImageView cover, miniCover;
+    private View miniPlayer;
     private SeekBar seek;
-    private ImageButton play, previous, next, shuffle, repeat;
+    private ImageButton play, previous, next, shuffle, repeat, share, miniPlay;
     private Button albums, retry, sebiSoundtrack, libraryButton;
     private SongRow newest;
     private Dialog libraryDialog;
     private LibraryAdapter libraryAdapter;
     private String searchQuery = "";
-    private MediaItem sebiSong;
+    private MediaItem sebiSong, displayedSong;
+    private Bundle voiceRequest;
+    private String previewId;
 
     private final Player.Listener listener = new Player.Listener() {
         @Override
@@ -126,10 +143,55 @@ public final class PlayerActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        artworkLoader = new DataSourceBitmapLoader.Builder(this).setMaximumOutputDimension(1024).build();
+        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                .setConnectTimeoutMs(5_000)
+                .setReadTimeoutMs(6_000)
+                .setAllowCrossProtocolRedirects(true);
+        artworkLoader = new DataSourceBitmapLoader.Builder(this)
+                .setDataSourceFactory(new DefaultDataSource.Factory(this, httpFactory))
+                .setMaximumOutputDimension(1024)
+                .build();
         preferences = getSharedPreferences("player", MODE_PRIVATE);
         selectedAlbums = new HashSet<>(preferences.getStringSet("albums", Collections.emptySet()));
         setContentView(buildScreen());
+        if (state == null) readVoiceRequest(getIntent());
+        else voiceRequest = state.getBundle("voiceRequest");
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        loadCatalog();
+        readVoiceRequest(intent);
+        playVoiceRequest();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBundle("voiceRequest", voiceRequest);
+    }
+
+    private void readVoiceRequest(Intent intent) {
+        if (MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH.equals(intent.getAction())) {
+            voiceRequest = intent.getExtras();
+            if (voiceRequest == null) voiceRequest = Bundle.EMPTY;
+        }
+    }
+
+    private void playVoiceRequest() {
+        if (voiceRequest == null || player == null) return;
+        if (catalog == null && loadingCatalog) return;
+        String query = voiceRequest.getString(SearchManager.QUERY, "");
+        MediaItem match = null;
+        if (catalog != null) {
+            List<MediaItem> queue = catalog.tracksIn(selectedAlbums);
+            match = catalog.findTrack(query, voiceRequest, queue.get(initialIndex(queue)));
+        }
+        if (match == null && loadingCatalog) return;
+        voiceRequest = null;
+        if (match != null) playLibrarySong(match);
+        else Toast.makeText(this, "Kein passender Titel verfügbar.", Toast.LENGTH_SHORT).show();
     }
 
     @Override
@@ -145,6 +207,7 @@ public final class PlayerActivity extends Activity {
                 player = future.get();
                 player.addListener(listener);
                 syncQueue();
+                playVoiceRequest();
                 render();
             } catch (Exception error) {
                 status.setText("Player konnte nicht gestartet werden.");
@@ -193,7 +256,10 @@ public final class PlayerActivity extends Activity {
                 loadingCatalog = false;
                 catalogRefreshFailed = result == null;
                 if (result != null) applyCatalog(result);
-                else render();
+                else {
+                    playVoiceRequest();
+                    render();
+                }
             });
         });
     }
@@ -208,11 +274,13 @@ public final class PlayerActivity extends Activity {
             }
         }
         syncQueue();
+        playVoiceRequest();
         render();
     }
 
     private void saveAlbums(Set<String> selection) {
         selectedAlbums = selection.size() == catalog.albums.size() ? Collections.emptySet() : selection;
+        previewId = null;
         preferences.edit().putStringSet("albums", selectedAlbums).apply();
     }
 
@@ -248,7 +316,7 @@ public final class PlayerActivity extends Activity {
         long position = player.getCurrentPosition();
         if (index < 0) {
             if (player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED) {
-                queue.add(0, finishOnce(current));
+                queue.add(0, HistoryPlayer.finishOnce(current));
             } else {
                 position = 0;
             }
@@ -279,20 +347,13 @@ public final class PlayerActivity extends Activity {
         return -1;
     }
 
-    private MediaItem finishOnce(MediaItem item) {
-        Bundle extras = new Bundle();
-        extras.putBoolean(HistoryPlayer.FINISH_CURRENT, true);
-        return item.buildUpon().setUri(item.requestMetadata.mediaUri)
-                .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build();
-    }
-
     private void playLibrarySong(MediaItem item) {
         if (item == null) return;
         List<MediaItem> queue = catalog.tracksIn(selectedAlbums);
         int index = indexOf(queue, item.mediaId);
         if (index < 0) {
             queue = new ArrayList<>(queue);
-            queue.add(0, finishOnce(item));
+            queue.add(0, HistoryPlayer.finishOnce(item));
             index = 0;
         }
         start(queue, index);
@@ -312,10 +373,26 @@ public final class PlayerActivity extends Activity {
         player.play();
     }
 
+    private int initialIndex(List<MediaItem> queue) {
+        if (player == null || !player.getShuffleModeEnabled()) {
+            previewId = null;
+            return 0;
+        }
+        int index = previewId == null ? -1 : indexOf(queue, previewId);
+        if (index < 0) {
+            index = HistoryPlayer.initialIndex(queue.size(), true);
+            previewId = queue.get(index).mediaId;
+        }
+        return index;
+    }
+
     private void togglePlayback() {
         if (player == null) return;
         if (player.getMediaItemCount() == 0) {
-            if (catalog != null) start(catalog.tracksIn(selectedAlbums), 0);
+            if (catalog != null) {
+                List<MediaItem> queue = catalog.tracksIn(selectedAlbums);
+                start(queue, initialIndex(queue));
+            }
         } else if (player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED
                 && player.getPlayerError() == null) {
             player.pause();
@@ -357,25 +434,44 @@ public final class PlayerActivity extends Activity {
         libraryButton.setText(visible.isEmpty() ? "Mediathek" : "Mediathek · " + visible.size()
                 + (visible.size() == 1 ? " Song" : " Songs"));
         retry.setEnabled(!loadingCatalog);
-        catalogStatus.setText(loadingCatalog ? "Mediathek wird aktualisiert …" : catalogRefreshFailed
-                ? (catalog == null ? "Abruf fehlgeschlagen" : "Abruf fehlgeschlagen · gespeicherte Mediathek") : "");
-        catalogStatus.setVisibility(loadingCatalog || catalogRefreshFailed ? TextView.VISIBLE : TextView.GONE);
+        String refreshText = loadingCatalog ? "Mediathek wird aktualisiert …" : catalogRefreshFailed
+                ? (catalog == null ? "Abruf fehlgeschlagen" : "Abruf fehlgeschlagen · gespeicherte Mediathek") : "";
+        int refreshVisibility = loadingCatalog || catalogRefreshFailed ? View.VISIBLE : View.GONE;
+        catalogStatus.setText(refreshText);
+        catalogStatus.setVisibility(refreshVisibility);
+        homeCatalogStatus.setText(refreshText);
+        homeCatalogStatus.setVisibility(refreshVisibility);
         MediaItem latest = catalog == null ? null : catalog.newest;
         newest.setVisibility(latest != null ? View.VISIBLE : View.GONE);
-        newest.setEnabled(ready);
+        newest.setEnabled(ready && latest != null);
         sebiSoundtrack.setEnabled(ready && sebiSong != null);
 
         MediaItem item = hasTrack ? player.getCurrentMediaItem() : null;
         String currentId = item == null ? null : item.mediaId;
         if (latest != null) newest.bind(latest, latest.mediaId.equals(currentId));
         libraryAdapter.update(visible, currentId, ready);
-        MediaItem displayed = item != null || visible.isEmpty() ? item : visible.get(0);
-        track.setText(displayed == null ? "Schwafelpatie FM" : displayed.mediaMetadata.title);
+        MediaItem displayed = item != null || visible.isEmpty() ? item : visible.get(initialIndex(visible));
+        displayedSong = displayed;
+        share.setEnabled(displayed != null);
+        track.setText(displayed == null ? Catalog.STATION_NAME : displayed.mediaMetadata.title);
         album.setText(displayed == null ? "" : displayed.mediaMetadata.albumTitle);
-        showArtwork(cover, displayed == null ? null : displayed.mediaMetadata.artworkUri);
+        Uri displayedCover = displayed == null ? null : displayed.mediaMetadata.artworkUri;
+        showArtwork(cover, displayedCover);
+        if (miniPlayer != null) {
+            miniPlayer.setVisibility(displayed != null ? View.VISIBLE : View.GONE);
+            miniTrack.setText(displayed == null ? Catalog.STATION_NAME : displayed.mediaMetadata.title);
+            miniAlbum.setText(displayed == null ? "" : displayed.mediaMetadata.albumTitle);
+            showArtwork(miniCover, displayedCover);
+            miniPlay.setEnabled(ready && (catalog != null || hasTrack));
+            miniPlay.setContentDescription(requested ? "Pausieren" : "Abspielen");
+            if (!Integer.valueOf(playIcon).equals(miniPlay.getTag())) {
+                miniPlay.setImageResource(playIcon);
+                miniPlay.setTag(playIcon);
+            }
+        }
         boolean playing = hasTrack && player.isPlaying();
-        status.setTextColor(playing ? ACCENT : MUTED);
-        statusDot.setColor(playing ? ACCENT : 0xff8c7e6e);
+        status.setTextColor(playing ? SIGNAL : MUTED);
+        statusDot.setColor(playing ? SIGNAL : DISABLED);
         if (hasTrack && player.getPlayerError() != null) status.setText("Stream unterbrochen. Erneut auf Abspielen tippen.");
         else if (playing) status.setText("Wird abgespielt");
         else if (requested) status.setText("Stream wird geladen …");
@@ -389,8 +485,8 @@ public final class PlayerActivity extends Activity {
     private void showArtwork(ImageView target, Uri uri) {
         if (Objects.equals(uri, target.getTag())) return;
         target.setTag(uri);
-        target.setImageResource(R.drawable.ic_station);
-        if (uri == null) return;
+        target.setImageResource(R.drawable.ic_auto_cover);
+        if (uri == null || ArtworkLoader.isLocalResource(uri)) return;
         Bitmap cached = artworkCache.get(uri);
         if (cached != null) {
             target.setImageBitmap(cached);
@@ -460,7 +556,7 @@ public final class PlayerActivity extends Activity {
         header.setGravity(Gravity.CENTER_VERTICAL);
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.ic_station);
-        mark.setBackground(shape(RAISED, 10, 0xff8a663a));
+        mark.setBackground(shape(RAISED, 10, BORDER));
         mark.setClipToOutline(true);
         LinearLayout.LayoutParams markSize = new LinearLayout.LayoutParams(dp(38), dp(38));
         markSize.setMarginEnd(dp(10));
@@ -475,7 +571,7 @@ public final class PlayerActivity extends Activity {
         station.addView(header);
 
         sebiSoundtrack = soundtrackButton();
-        addWithTopMargin(station, sebiSoundtrack, 10);
+        addWithTopMargin(station, sebiSoundtrack, 8);
 
         LinearLayout deck = new LinearLayout(this);
         deck.setOrientation(LinearLayout.VERTICAL);
@@ -485,33 +581,61 @@ public final class PlayerActivity extends Activity {
         LinearLayout.LayoutParams deckSize = wide
                 ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1)
                 : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1);
-        if (!wide) deckSize.topMargin = dp(10);
+        if (!wide) deckSize.topMargin = dp(8);
         body.addView(deck, deckSize);
 
         cover = new ImageView(this);
-        cover.setImageResource(R.drawable.ic_station);
+        cover.setImageResource(R.drawable.ic_auto_cover);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         cover.setBackground(shape(RAISED, 12, BORDER));
         cover.setClipToOutline(true);
         LinearLayout details = new LinearLayout(this);
         details.setOrientation(LinearLayout.VERTICAL);
+        share = new ImageButton(this);
+        share.setContentDescription("Song teilen");
+        share.setPadding(0, 0, 0, 0);
+        share.setScaleType(ImageView.ScaleType.CENTER);
+        share.setImageResource(R.drawable.ic_share);
+        share.setImageTintList(controlColors(INK));
+        share.setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE), shape(RAISED, 10, BORDER), null));
+        share.setOnClickListener(ignored -> shareCurrentSong());
+        share.setOnLongClickListener(ignored -> copyCurrentSongLink());
+        share.setEnabled(false);
+        LinearLayout.LayoutParams shareSize = new LinearLayout.LayoutParams(dp(42), dp(42));
+        shareSize.setMarginStart(dp(8));
         if (largeCover) {
-            FrameLayout art = new FrameLayout(this);
-            art.setMinimumHeight(dp(132));
-            art.addView(cover, new FrameLayout.LayoutParams(0, 0, Gravity.CENTER));
-            art.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-                int side = Math.min(right - left, bottom - top);
-                ViewGroup.LayoutParams size = cover.getLayoutParams();
-                if (side != size.width) {
-                    size.width = side;
-                    size.height = side;
-                    cover.setLayoutParams(size);
+            FrameLayout art = new FrameLayout(this) {
+                @Override
+                protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                    int wMode = MeasureSpec.getMode(widthMeasureSpec);
+                    int wSize = MeasureSpec.getSize(widthMeasureSpec);
+                    int minH = getSuggestedMinimumHeight();
+                    int width = wMode == MeasureSpec.UNSPECIFIED ? minH : wSize;
+                    int hMode = MeasureSpec.getMode(heightMeasureSpec);
+                    int hSize = MeasureSpec.getSize(heightMeasureSpec);
+                    int height = hMode == MeasureSpec.EXACTLY ? hSize
+                            : hMode == MeasureSpec.AT_MOST ? Math.min(minH, hSize) : minH;
+                    setMeasuredDimension(width, height);
+                    int side = Math.max(0, Math.min(width, height));
+                    int exact = MeasureSpec.makeMeasureSpec(side, MeasureSpec.EXACTLY);
+                    cover.measure(exact, exact);
                 }
-            });
+            };
+            art.setMinimumHeight(dp(116));
+            GradientDrawable ambientGlow = new GradientDrawable();
+            ambientGlow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+            ambientGlow.setColors(new int[]{0x2E22E6C3, 0x1CF5A623, Color.TRANSPARENT});
+            ambientGlow.setGradientRadius(dp(140));
+            art.setBackground(ambientGlow);
+            art.addView(cover, new FrameLayout.LayoutParams(0, 0, Gravity.CENTER));
             LinearLayout.LayoutParams artSize = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1);
             artSize.bottomMargin = dp(12);
             deck.addView(art, artSize);
-            deck.addView(details);
+            LinearLayout trackRow = new LinearLayout(this);
+            trackRow.setGravity(Gravity.CENTER_VERTICAL);
+            trackRow.addView(details, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            trackRow.addView(share, shareSize);
+            deck.addView(trackRow);
         } else {
             LinearLayout nowPlaying = new LinearLayout(this);
             nowPlaying.setGravity(Gravity.CENTER_VERTICAL);
@@ -519,11 +643,12 @@ public final class PlayerActivity extends Activity {
             artSize.setMarginEnd(dp(10));
             nowPlaying.addView(cover, artSize);
             nowPlaying.addView(details, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            nowPlaying.addView(share, shareSize);
             deck.addView(nowPlaying);
         }
         LinearLayout state = new LinearLayout(this);
         state.setGravity(Gravity.CENTER_VERTICAL);
-        statusDot = shape(0xff8c7e6e, 4, Color.TRANSPARENT);
+        statusDot = shape(DISABLED, 4, Color.TRANSPARENT);
         ImageView dot = new ImageView(this);
         dot.setImageDrawable(statusDot);
         LinearLayout.LayoutParams dotSize = new LinearLayout.LayoutParams(dp(7), dp(7));
@@ -550,7 +675,7 @@ public final class PlayerActivity extends Activity {
         seek.setContentDescription("Wiedergabeposition");
         seek.setPadding(dp(4), 0, dp(4), 0);
         seek.setProgressTintList(ColorStateList.valueOf(ACCENT));
-        seek.setProgressBackgroundTintList(ColorStateList.valueOf(0xff5a4b3a));
+        seek.setProgressBackgroundTintList(ColorStateList.valueOf(BORDER));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onStartTrackingTouch(SeekBar bar) { scrubbing = true; }
             @Override public void onStopTrackingTouch(SeekBar bar) {
@@ -566,7 +691,9 @@ public final class PlayerActivity extends Activity {
         deck.addView(seek, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)));
         LinearLayout times = new LinearLayout(this);
         elapsed = label("0:00", 12, MUTED, false);
+        elapsed.setFontFeatureSettings("tnum");
         durationLabel = label("0:00", 12, MUTED, false);
+        durationLabel.setFontFeatureSettings("tnum");
         times.addView(elapsed, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         times.addView(durationLabel);
         deck.addView(times);
@@ -587,9 +714,21 @@ public final class PlayerActivity extends Activity {
         }
         deck.addView(controls);
 
+        newest = new SongRow(true);
+        newest.setVisibility(View.GONE);
+        newest.setOnClickListener(view -> {
+            if (catalog != null && catalog.newest != null) playLibrarySong(catalog.newest);
+        });
+        addWithTopMargin(station, newest, 8);
+
         libraryDialog = buildLibraryDialog();
         libraryButton = field("Mediathek", () -> libraryDialog.show());
-        addWithTopMargin(station, libraryButton, 10);
+        addWithTopMargin(station, libraryButton, 8);
+
+        homeCatalogStatus = label("", 12, MUTED, false);
+        homeCatalogStatus.setGravity(Gravity.CENTER_HORIZONTAL);
+        homeCatalogStatus.setVisibility(View.GONE);
+        addWithTopMargin(station, homeCatalogStatus, 6);
         return scroll;
     }
 
@@ -621,7 +760,7 @@ public final class PlayerActivity extends Activity {
         Drawable icon = getDrawable(R.drawable.ic_play).mutate();
         icon.setTint(ACCENT);
         button.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, icon, null);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x35ffc46c), shape(0xff49311e, 14, 0xffaa753a), null));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE), shape(0xff1E1A16, 14, ACCENT_DIM), null));
         return button;
     }
 
@@ -650,14 +789,8 @@ public final class PlayerActivity extends Activity {
         filters.setPadding(0, 0, 0, dp(8));
         resultCount = label("", 13, MUTED, true);
         libraryAdapter = new LibraryAdapter();
-        newest = new SongRow(true);
-        newest.setOnClickListener(view -> {
-            dialog.dismiss();
-            playLibrarySong(catalog.newest);
-        });
-        filters.addView(newest);
         albums = field("Alle Alben", this::chooseAlbum);
-        addWithTopMargin(filters, albums, 8);
+        filters.addView(albums);
         SearchView search = new SearchView(this);
         search.setIconifiedByDefault(false);
         search.setQueryHint("Titel oder Album suchen");
@@ -678,6 +811,8 @@ public final class PlayerActivity extends Activity {
         searchSize.setMargins(dp(14), 0, dp(14), dp(8));
         screen.addView(search, searchSize);
         screen.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        miniPlayer = buildMiniPlayer(dialog);
+        screen.addView(miniPlayer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         retry = field("Mediathek aktualisieren", this::loadCatalog);
         retry.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, null, null);
         catalogStatus = label("", 12, MUTED, false);
@@ -753,22 +888,28 @@ public final class PlayerActivity extends Activity {
             setGravity(Gravity.CENTER_VERTICAL);
             setPadding(dp(10), dp(8), dp(10), dp(8));
             art = new ImageView(PlayerActivity.this);
-            art.setImageResource(R.drawable.ic_station);
+            art.setImageResource(R.drawable.ic_auto_cover);
             art.setScaleType(ImageView.ScaleType.CENTER_CROP);
             art.setBackground(shape(RAISED, 7, BORDER));
             art.setClipToOutline(true);
-            int side = dp(featured ? 56 : 40);
+            int side = dp(featured ? 48 : 40);
             LinearLayout.LayoutParams artSize = new LinearLayout.LayoutParams(side, side);
             artSize.setMarginEnd(dp(10));
             addView(art, artSize);
             LinearLayout copy = new LinearLayout(PlayerActivity.this);
             copy.setOrientation(VERTICAL);
-            if (featured) copy.addView(label("NEU IN DER MEDIATHEK", 11, ACCENT, true));
-            name = label("", featured ? 18 : 15, INK, true);
+            if (featured) {
+                TextView badge = label("NEU IN DER MEDIATHEK", 10, SIGNAL, true);
+                badge.setLetterSpacing(.08f);
+                copy.addView(badge);
+            }
+            name = label("", featured ? 16 : 15, INK, true);
             name.setMaxLines(2);
             name.setEllipsize(TextUtils.TruncateAt.END);
             copy.addView(name);
             release = label("", 12, MUTED, false);
+            release.setSingleLine(true);
+            release.setEllipsize(TextUtils.TruncateAt.END);
             copy.addView(release);
             addView(copy, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             indicator = new ImageView(PlayerActivity.this);
@@ -784,14 +925,49 @@ public final class PlayerActivity extends Activity {
             name.setText(song.mediaMetadata.title);
             name.setTextColor(current ? ACCENT : INK);
             release.setText(song.mediaMetadata.albumTitle);
-            setBackground(new RippleDrawable(ColorStateList.valueOf(0x28ffc46c),
-                    shape(featured ? 0xff49311e : current ? 0xff3b2a1d : SURFACE, 10,
-                            current ? ACCENT : featured ? 0xffaa753a : BORDER), null));
+            setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE),
+                    shape(featured ? RAISED : current ? 0xff1D2433 : SURFACE, featured ? 14 : 10,
+                            current ? ACCENT : featured ? ACCENT_DIM : BORDER), null));
             indicator.setBackground(featured ? shape(ACCENT, 17, Color.TRANSPARENT) : null);
             indicator.setImageTintList(ColorStateList.valueOf(featured ? BACKGROUND : current ? ACCENT : MUTED));
             setContentDescription((featured ? "Neu in der Mediathek. " : "") + song.mediaMetadata.title
                     + ". " + song.mediaMetadata.albumTitle + (current ? ". Aktueller Titel" : ""));
         }
+    }
+
+    private String shareUrl(MediaItem song) {
+        return Uri.parse(Catalog.SITE.toString())
+                .buildUpon()
+                .appendQueryParameter("song", song.mediaId)
+                .build()
+                .toString();
+    }
+
+    private void shareCurrentSong() {
+        if (displayedSong == null) return;
+        String url = shareUrl(displayedSong);
+        String title = displayedSong.mediaMetadata.title == null
+                ? "Schwafelpatie FM" : displayedSong.mediaMetadata.title.toString();
+        Intent intent = new Intent(Intent.ACTION_SEND);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_SUBJECT, title + " – Schwafelpatie FM");
+        intent.putExtra(Intent.EXTRA_TEXT, url);
+        Intent chooser = Intent.createChooser(intent, "Song teilen");
+        chooser.putExtra(Intent.EXTRA_TITLE, title);
+        try {
+            startActivity(chooser);
+        } catch (ActivityNotFoundException ignored) {
+            copyCurrentSongLink();
+        }
+    }
+
+    private boolean copyCurrentSongLink() {
+        if (displayedSong == null) return false;
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        if (clipboard == null) return false;
+        clipboard.setPrimaryClip(ClipData.newPlainText("Schwafelpatie FM", shareUrl(displayedSong)));
+        Toast.makeText(this, "Link kopiert!", Toast.LENGTH_SHORT).show();
+        return true;
     }
 
     private void seekTo(int value) {
@@ -820,7 +996,7 @@ public final class PlayerActivity extends Activity {
         view.setEllipsize(TextUtils.TruncateAt.END);
         view.setPadding(dp(12), 0, dp(10), 0);
         view.setMinHeight(dp(46));
-        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x28ffc46c), shape(BACKGROUND, 8, BORDER), null));
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE), shape(SURFACE, 8, BORDER), null));
         Drawable arrow = getDrawable(R.drawable.ic_chevron).mutate();
         arrow.setTint(MUTED);
         view.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, arrow, null);
@@ -839,9 +1015,45 @@ public final class PlayerActivity extends Activity {
         StateListDrawable fill = new StateListDrawable();
         fill.addState(new int[]{android.R.attr.state_selected}, shape(ACCENT, 28, Color.TRANSPARENT));
         fill.addState(new int[0], shape(primary ? ACCENT : Color.TRANSPARENT, 28, Color.TRANSPARENT));
-        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x50b88a47), fill, shape(Color.WHITE, 28, Color.TRANSPARENT)));
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x50F5A623), fill, shape(Color.WHITE, 28, Color.TRANSPARENT)));
         view.setOnClickListener(ignored -> action.run());
         return view;
+    }
+
+    private View buildMiniPlayer(Dialog dialog) {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(12), dp(8), dp(10), dp(8));
+        bar.setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE), shape(SURFACE, 0, BORDER), null));
+        bar.setOnClickListener(ignored -> dialog.dismiss());
+
+        miniCover = new ImageView(this);
+        miniCover.setImageResource(R.drawable.ic_auto_cover);
+        miniCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        miniCover.setBackground(shape(RAISED, 7, BORDER));
+        miniCover.setClipToOutline(true);
+        LinearLayout.LayoutParams artSize = new LinearLayout.LayoutParams(dp(42), dp(42));
+        artSize.setMarginEnd(dp(10));
+        bar.addView(miniCover, artSize);
+
+        LinearLayout copy = new LinearLayout(this);
+        copy.setOrientation(LinearLayout.VERTICAL);
+        miniTrack = label(Catalog.STATION_NAME, 14, INK, true);
+        miniTrack.setSingleLine(true);
+        miniTrack.setEllipsize(TextUtils.TruncateAt.END);
+        miniAlbum = label("", 12, MUTED, false);
+        miniAlbum.setSingleLine(true);
+        miniAlbum.setEllipsize(TextUtils.TruncateAt.END);
+        copy.addView(miniTrack);
+        copy.addView(miniAlbum);
+        bar.addView(copy, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+        miniPlay = transport(R.drawable.ic_play, "Abspielen", true, this::togglePlayback);
+        LinearLayout.LayoutParams playSize = new LinearLayout.LayoutParams(dp(42), dp(42));
+        playSize.setMarginStart(dp(8));
+        bar.addView(miniPlay, playSize);
+        return bar;
     }
 
     private ColorStateList controlColors(int normal) {
@@ -849,7 +1061,7 @@ public final class PlayerActivity extends Activity {
                 new int[]{-android.R.attr.state_enabled},
                 new int[]{android.R.attr.state_selected},
                 new int[0]
-        }, new int[]{0xff8c7e6e, BACKGROUND, normal});
+        }, new int[]{DISABLED, BACKGROUND, normal});
     }
 
     private void addWithTopMargin(LinearLayout parent, View child, int margin) {

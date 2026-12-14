@@ -21,6 +21,7 @@ import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.ThreadLocalRandom;
 
 @UnstableApi
 final class HistoryPlayer extends ForwardingSimpleBasePlayer {
@@ -56,6 +57,17 @@ final class HistoryPlayer extends ForwardingSimpleBasePlayer {
     static boolean isFinishing(MediaItem item) {
         Bundle extras = item == null ? null : item.mediaMetadata.extras;
         return extras != null && extras.getBoolean(FINISH_CURRENT);
+    }
+
+    static int initialIndex(int queueSize, boolean shuffle) {
+        return shuffle && queueSize > 1 ? ThreadLocalRandom.current().nextInt(queueSize) : 0;
+    }
+
+    static MediaItem finishOnce(MediaItem item) {
+        Bundle extras = new Bundle();
+        extras.putBoolean(FINISH_CURRENT, true);
+        return item.buildUpon().setUri(item.requestMetadata.mediaUri)
+                .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build();
     }
 
     @Override

@@ -1,9 +1,19 @@
-<!DOCTYPE html>
+<?php
+$resolveInitialCover = static function (?array $song): string {
+    $cover = trim((string) ($song['cover'] ?? ''));
+    if ($cover === '' || str_ends_with(strtolower($cover), 'default-cover.jpg')) {
+        return 'assets/cover-fallback.svg';
+    }
+    return $cover;
+};
+$initialCover = $resolveInitialCover($allSongs[0] ?? null);
+$newestCover = $resolveInitialCover($newestSong ?? null);
+?><!DOCTYPE html>
 <html lang="de">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#141210">
+    <meta name="theme-color" content="#0B0E14">
     <title>Schwafelpatie FM</title>
     <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
     <script>
@@ -30,7 +40,7 @@
 
 <section class="obs-banner" id="obsBanner" aria-label="OBS-Musikanzeige">
     <button class="obs-logo" id="obsPlay" type="button" aria-label="Abspielen" title="Abspielen oder pausieren">
-        <img src="assets/logo.svg" alt="" width="72" height="72">
+        <img id="obsCover" src="<?=htmlspecialchars($initialCover)?>" alt="" width="72" height="72">
     </button>
     <div class="obs-track">
         <div class="obs-station">
@@ -70,15 +80,18 @@
 
     <main>
         <section class="deck" aria-label="Musikplayer">
-            <div class="artwork">
-                <img id="cover" src="<?=htmlspecialchars($allSongs[0]['cover'])?>" alt="" width="598" height="598">
+            <div class="artwork-stage">
+                <img class="artwork-glow" id="coverGlow" src="<?=htmlspecialchars($initialCover)?>" alt="" aria-hidden="true">
+                <div class="artwork">
+                    <img id="cover" src="<?=htmlspecialchars($initialCover)?>" alt="" width="598" height="598">
+                </div>
             </div>
 
             <div class="playback">
                 <p class="status" id="playbackStatus"><span class="status-dot"></span><span id="playbackLabel">Bereit zur Wiedergabe</span></p>
                 <div class="track">
                     <h2 id="meta-title"><?=htmlspecialchars($allSongs[0]['title'])?></h2>
-                    <p id="meta-album"><?=htmlspecialchars($allSongs[0]['album'])?></p>
+                    <p class="track-meta"><span class="track-station">Schwafelpatie FM</span><span aria-hidden="true">·</span><span id="meta-album"><?=htmlspecialchars($allSongs[0]['album'])?></span></p>
                 </div>
 
                 <audio id="player" preload="metadata"></audio>
@@ -119,7 +132,7 @@
 
             <?php if ($newestSong): ?>
             <button type="button" class="latest" id="newestSongBtn">
-                <img class="latest-art" src="<?=htmlspecialchars($newestSong['cover'])?>" alt="" width="64" height="64">
+                <img class="latest-art" src="<?=htmlspecialchars($newestCover)?>" alt="" width="64" height="64">
                 <span class="latest-copy">
                     <span class="latest-label">Neu in der Mediathek</span>
                     <strong><?=htmlspecialchars($newestSong['title'])?></strong>

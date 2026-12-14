@@ -2,11 +2,14 @@ package fm.schwafelpatie;
 
 import android.content.Context;
 import android.net.Uri;
+import android.os.Bundle;
+import android.provider.MediaStore;
 import android.util.AtomicFile;
 
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.MimeTypes;
+import androidx.media3.common.util.UnstableApi;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -24,10 +27,15 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
+@UnstableApi
 final class Catalog {
     static final URI SITE = URI.create("https://mrschwafel.github.io/Schwafelpatie-FM/");
+    static final String STATION_NAME = "Schwafelpatie FM";
+    private static final String LEGACY_DEFAULT_COVER = "default-cover.jpg";
+    private static final Object CACHE_LOCK = new Object();
 
     final List<MediaItem> tracks;
     final List<String> albums;
@@ -40,33 +48,38 @@ final class Catalog {
     }
 
     static Catalog refresh(Context context) throws IOException, JSONException {
-        HttpURLConnection connection = connect(SITE.resolve("catalog.json").toURL());
+        HttpURLConnection connection = connect(SITE.resolve("catalog.json?t=" + System.currentTimeMillis()).toURL());
         connection.setUseCaches(false);
-        connection.setRequestProperty("Cache-Control", "no-cache");
+        connection.setRequestProperty("Cache-Control", "no-cache, no-store, must-revalidate");
+        connection.setRequestProperty("Pragma", "no-cache");
         String json;
         try (InputStream stream = connection.getInputStream()) {
             json = readJson(stream);
         } finally {
             connection.disconnect();
         }
-        Catalog catalog = parse(json);
-        AtomicFile cache = catalogFile(context);
-        FileOutputStream output = null;
-        try {
-            output = cache.startWrite();
-            output.write(json.getBytes(StandardCharsets.UTF_8));
-            cache.finishWrite(output);
-        } catch (IOException ignored) {
-            if (output != null) cache.failWrite(output);
+        Catalog catalog = parse(context, json);
+        synchronized (CACHE_LOCK) {
+            AtomicFile cache = catalogFile(context);
+            FileOutputStream output = null;
+            try {
+                output = cache.startWrite();
+                output.write(json.getBytes(StandardCharsets.UTF_8));
+                cache.finishWrite(output);
+            } catch (IOException ignored) {
+                if (output != null) cache.failWrite(output);
+            }
         }
         return catalog;
     }
 
     static Catalog readCached(Context context) {
-        try (InputStream input = catalogFile(context).openRead()) {
-            return parse(readJson(input));
-        } catch (IOException | JSONException | IllegalArgumentException ignored) {
-            return null;
+        synchronized (CACHE_LOCK) {
+            try (InputStream input = catalogFile(context).openRead()) {
+                return parse(context, readJson(input));
+            } catch (IOException | JSONException | IllegalArgumentException ignored) {
+                return null;
+            }
         }
     }
 
@@ -81,11 +94,12 @@ final class Catalog {
         return json.toString();
     }
 
-    private static Catalog parse(String json) throws IOException, JSONException {
+    private static Catalog parse(Context context, String json) throws IOException, JSONException {
         JSONObject catalog = new JSONObject(json);
         JSONArray songs = catalog.getJSONArray("allSongs");
         JSONObject newestSong = catalog.optJSONObject("newestSong");
         String newestKey = newestSong == null ? "" : newestSong.optString("key");
+        Uri fallbackCover = ArtworkLoader.fallbackUri(context);
         MediaItem newest = null;
         List<MediaItem> tracks = new ArrayList<>(songs.length());
         for (int index = 0; index < songs.length(); index++) {
@@ -93,11 +107,22 @@ final class Catalog {
             Uri file = asset(song.getString("file"));
             String version = song.optString("version");
             if (!version.isEmpty()) file = file.buildUpon().appendQueryParameter("v", version).build();
+            String title = cleanText(song.optString("title"), "Unbekannter Titel");
+            String album = cleanText(song.optString("album"), STATION_NAME);
+            String artist = cleanText(song.optString("artist"), STATION_NAME);
+            Uri cover = resolveCover(song.optString("cover"), fallbackCover);
             MediaMetadata metadata = new MediaMetadata.Builder()
-                    .setTitle(song.getString("title"))
-                    .setAlbumTitle(song.getString("album"))
-                    .setArtist("Schwafelpatie FM")
-                    .setArtworkUri(asset(song.getString("cover")))
+                    .setTitle(title)
+                    .setDisplayTitle(title)
+                    .setSubtitle(album)
+                    .setAlbumTitle(album)
+                    .setArtist(artist)
+                    .setAlbumArtist(STATION_NAME)
+                    .setStation(STATION_NAME)
+                    .setArtworkUri(cover)
+                    .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                    .setIsBrowsable(false)
+                    .setIsPlayable(true)
                     .build();
             MediaItem item = new MediaItem.Builder()
                     .setMediaId(song.getString("key"))
@@ -117,6 +142,31 @@ final class Catalog {
         return new Catalog(tracks, albums, newest);
     }
 
+    private static String cleanText(String value, String fallback) {
+        if (value == null) return fallback;
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? fallback : trimmed;
+    }
+
+    private static Uri resolveCover(String rawCover, Uri fallbackCover) {
+        if (rawCover == null) return fallbackCover;
+        String trimmed = rawCover.trim();
+        if (trimmed.isEmpty() || isLegacyDefaultCover(trimmed)) return fallbackCover;
+        try {
+            return asset(trimmed);
+        } catch (IOException | IllegalArgumentException ignored) {
+            return fallbackCover;
+        }
+    }
+
+    private static boolean isLegacyDefaultCover(String path) {
+        String normalized = path.toLowerCase(Locale.ROOT);
+        int query = normalized.indexOf('?');
+        if (query >= 0) normalized = normalized.substring(0, query);
+        return normalized.equals(LEGACY_DEFAULT_COVER)
+                || normalized.endsWith("/" + LEGACY_DEFAULT_COVER);
+    }
+
     List<MediaItem> tracksIn(Set<String> selected) {
         if (selected.isEmpty()) return tracks;
         List<MediaItem> matches = new ArrayList<>();
@@ -126,10 +176,34 @@ final class Catalog {
         return matches.isEmpty() ? tracks : matches;
     }
 
+    MediaItem findTrack(String query, Bundle extras, MediaItem defaultTrack) {
+        String title = extras == null ? "" : extras.getString(MediaStore.EXTRA_MEDIA_TITLE, "");
+        String album = extras == null ? "" : extras.getString(MediaStore.EXTRA_MEDIA_ALBUM, "");
+        for (MediaItem track : tracks) {
+            if ((!title.isEmpty() || !album.isEmpty())
+                    && (title.isEmpty() || title.equalsIgnoreCase(String.valueOf(track.mediaMetadata.title)))
+                    && (album.isEmpty() || album.equalsIgnoreCase(String.valueOf(track.mediaMetadata.albumTitle)))) {
+                return track;
+            }
+        }
+        String term = query.trim().toLowerCase(Locale.ROOT);
+        if (term.isEmpty() || term.equals("schwafelpatie fm")) return defaultTrack;
+        for (MediaItem track : tracks) {
+            if (term.equalsIgnoreCase(String.valueOf(track.mediaMetadata.title))) return track;
+        }
+        for (MediaItem track : tracks) {
+            if (String.valueOf(track.mediaMetadata.title).toLowerCase(Locale.ROOT).contains(term)
+                    || String.valueOf(track.mediaMetadata.albumTitle).toLowerCase(Locale.ROOT).contains(term)) {
+                return track;
+            }
+        }
+        return null;
+    }
+
     static HttpURLConnection connect(URL url) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-        connection.setConnectTimeout(10_000);
-        connection.setReadTimeout(10_000);
+        connection.setConnectTimeout(6_000);
+        connection.setReadTimeout(8_000);
         return connection;
     }
 

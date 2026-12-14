@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Schwafelpatie FM">
+  <defs>
+    <radialGradient id="studioGlow" cx="35%" cy="22%" r="72%">
+      <stop offset="0%" stop-color="#22E6C3" stop-opacity="0.16"/>
+      <stop offset="48%" stop-color="#F5A623" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0B0E14" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cardBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1A2130"/>
+      <stop offset="100%" stop-color="#121722"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="#0B0E14"/>
+  <rect width="512" height="512" fill="url(#studioGlow)"/>
+  <rect x="64" y="64" width="384" height="384" rx="64" fill="url(#cardBg)" stroke="#252E42" stroke-width="4"/>
+  <rect x="92" y="92" width="328" height="328" rx="48" fill="#121722" stroke="#252E42" stroke-width="2"/>
+  <path d="M212 152h96a76 76 0 0 1 76 76v28a76 76 0 0 1-76 76h-64l-56 36 6-38a76 76 0 0 1-58-74v-28a76 76 0 0 1 76-76Z" fill="#F5A623"/>
+  <path d="M188 228v28m36-46v64m36-86v108m36-86v64m36-46v28" fill="none" stroke="#0B0E14" stroke-width="16" stroke-linecap="round"/>
+  <circle cx="384" cy="128" r="14" fill="#22E6C3"/>
+</svg>
